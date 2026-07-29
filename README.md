@@ -1,14 +1,19 @@
-# Decisão de Marcas — Plataforma para 3 Sócios (Next.js + Firebase)
+# Decisão de Marcas — Votação aberta para escolha de nome (Next.js + Firebase)
 
-Dark mode blueprint, mobile-first, zero gamificação infantil.
+Dark mode blueprint, mobile-first, gamificação leve e informal.
 **Fase 1** = torneio individual determinístico (matemática pura, 1 write no final).
-**Fase 2** = Sala de Guerra colaborativa em tempo real (ranking cruzado, propostas, chat, martelo).
+**Fase 2** = Sala de Guerra colaborativa em tempo real (ranking cruzado, propostas, chat).
+
+Aberto a qualquer pessoa: basta digitar um nome para participar, de qualquer
+dispositivo. Cada um pode resetar/refazer o próprio voto quantas vezes quiser,
+sem afetar os demais — o ranking geral se recalcula sozinho, ao vivo.
 
 ## Stack
-- Next.js 14 (App Router) + TypeScript
+- Next.js 14 (App Router, export estático) + TypeScript
 - Tailwind CSS
 - Framer Motion (fades e layout transitions apenas)
 - Firebase Firestore (Free Tier, chamadas otimizadas)
+- GitHub Pages + GitHub Actions (deploy automático a cada push em `main`)
 
 ## Rodando localmente
 
@@ -31,7 +36,10 @@ Não é preciso criar coleções manualmente — o app cria tudo na primeira esc
 ## Schema do Firestore
 
 ```
-sessions/{userName}           ← 1 doc por sócio (agregado, NÃO um doc por duelo)
+sessions/{sessionId}           ← 1 doc por login (sessionId = UUID gerado no
+                                  navegador; name é só um campo de exibição,
+                                  não o identificador — evita colisão entre
+                                  pessoas diferentes com o mesmo nome)
   name: string
   attempts: number            ← incrementado a cada Reset, sem punição visual
   createdAt: timestamp
@@ -49,42 +57,29 @@ chat/{autoId}                 ← painel lateral (query com limit(50))
   author: string
   text: string
   createdAt: timestamp
-  reactions: { approve: string[], insight: string[], shield: string[] }
-
-app/state                     ← 1 doc único: o "Martelo Batido"
-  locked: boolean
-  finalName: string | null
-  decidedBy: string | null
-  decidedAt: timestamp | null
+  reactions: { approve: string[], insight: string[], shield: string[] }  ← chaveado por sessionId
 ```
 
 ### Otimização de leituras (Free Tier)
 - Torneio roda 100% em memória → **zero reads/writes durante os duelos**.
-- Dashboard usa 4 listeners: `sessions` (3 docs), `proposals`, `chat limit(50)`, `app/state` (1 doc).
-- Ranking é calculado no cliente cruzando os 3 docs de sessão — sem Cloud Functions.
+- Dashboard/Telão usam listeners em `sessions` (N docs) e `proposals`/`chat` — sem Cloud Functions.
+- Ranking é calculado no cliente cruzando todos os docs de sessão.
 - Reações usam `arrayUnion` (1 write, sem read prévio).
 
-## Deploy (Vercel)
+## Deploy (GitHub Pages)
 
-```bash
-npm i -g vercel
-vercel
-```
-Adicione as variáveis do `.env.local` em **Settings → Environment Variables** e faça `vercel --prod`.
-Netlify: `npm run build`, publique com o adaptador Next; mesmas env vars.
+O `next.config.mjs` já está configurado para export estático
+(`output: "export"`) com `basePath` apontando para o nome do repositório. O
+workflow `.github/workflows/deploy.yml` builda e publica automaticamente a
+cada push em `main`, usando variáveis de repositório (Settings → Secrets and
+variables → Actions → Variables) para as chaves `NEXT_PUBLIC_FB_*` do
+Firebase — não é preciso configurar nada além disso no painel do GitHub.
 
-## Fluxo (Modelo Cerimônia — 8 finalistas curados)
+## Fluxo
 1. `/` — Login sem atrito (nome + Enter → localStorage + Firestore).
-2. `/torneio` — Mata-mata com os **8 finalistas** (`FINALIST_IDS` em `lib/names.ts`): 7 duelos, ~2 min por sócio. Progresso enviado ao vivo para o Telão.
-3. `/dashboard` — Sala de Guerra: ranking cruzado, propostas (✏️), chat com reações e Martelo Batido.
-4. `/telao` — **Tela de projeção read-only** para a reunião: progresso dos 3 sócios em tempo real, ranking cruzado gigante e revelação em tela cheia quando o martelo bater.
-
-## Roteiro da cerimônia (30 min)
-1. **Antes:** valide os 8 finalistas no INPI (classe 42), Registro.br e Junta Comercial. Troque qualquer id reprovado em `FINALIST_IDS`.
-2. Projete `/telao` na TV. Cada sócio abre o link no celular e digita o nome.
-3. Os 3 jogam simultaneamente (7 duelos). O telão mostra o avanço de cada um.
-4. Com os 3 campeões na tela, abra a discussão. Sócios usam o `/dashboard` para propostas e chat; o telão reflete tudo.
-5. Consenso → um sócio bate o **Martelo**. O telão faz a revelação em tela cheia.
-6. **Fechamento comercial:** "essa plataforma foi feita sob medida para este momento — é este o padrão do site que construo para a [nome vencedor]."
+2. `/torneio` — Mata-mata com os **8 finalistas** (`FINALIST_IDS` em `lib/names.ts`): 7 duelos, ~2 min por pessoa. Progresso enviado ao vivo para o Telão. "Desfazer" volta o último duelo; "Reiniciar torneio" recomeça do zero; "Trocar de pessoa" libera o dispositivo para outra pessoa votar.
+3. `/dashboard` — Sala de Guerra: ranking cruzado ao vivo, propostas (✏️), chat com reações, "Refazer meu torneio" (reset individual) e "Reiniciar toda a votação" (reset em grupo).
+4. `/telao` — **Tela de projeção read-only**: progresso de cada participante em tempo real e ranking cruzado gigante. Sempre visível, sem nenhuma trava — quem quiser encerrar decide isso fora do app.
+5. `/admin` — Reset total escondido (exige digitar `RESETAR`), útil para zerar testes.
 
 > Os 38 nomes continuam em `lib/names.ts` — o app com a lista completa vira sua demo de portfólio; basta apontar `FINALIST_IDS` para todos os ids.

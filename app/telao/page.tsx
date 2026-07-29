@@ -2,28 +2,22 @@
 
 /**
  * TELÃO DA CERIMÔNIA — /telao
- * Tela de projeção read-only para a reunião ao vivo com os 3 sócios.
- * Você abre esta rota no notebook ligado ao projetor/TV; cada sócio
- * joga o torneio no próprio celular. Tudo aqui atualiza em tempo real.
+ * Tela de projeção read-only para acompanhar a votação ao vivo.
+ * Você abre esta rota num notebook ligado ao projetor/TV; cada participante
+ * joga o torneio no próprio dispositivo. Tudo aqui atualiza em tempo real.
  *
- * 3 listeners apenas: sessions (3 docs) + app/state (1 doc) + chat limit(5).
+ * 2 listeners: sessions (N docs) + chat limit(5).
  * Nenhuma escrita — impossível interferir no jogo por esta tela.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-} from "firebase/firestore";
+import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FINALISTS, TOTAL_DUELS, byId } from "@/lib/names";
+import { TOTAL_DUELS, byId } from "@/lib/names";
 
 type SessionDoc = {
+  id: string;
   name: string;
   champion: string | null;
   resultOrder: string[];
@@ -31,26 +25,19 @@ type SessionDoc = {
   totalDuels?: number;
 };
 
-type AppState = { locked: boolean; finalName: string | null; decidedBy: string | null };
 type ChatMsg = { id: string; author: string; text: string };
 
 export default function TelaoPage() {
   const [sessions, setSessions] = useState<SessionDoc[]>([]);
-  const [appState, setAppState] = useState<AppState>({
-    locked: false,
-    finalName: null,
-    decidedBy: null,
-  });
   const [lastMsgs, setLastMsgs] = useState<ChatMsg[]>([]);
 
   useEffect(() => {
     const u1 = onSnapshot(collection(db, "sessions"), (snap) =>
-      setSessions(snap.docs.map((d) => d.data() as SessionDoc))
+      setSessions(
+        snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SessionDoc, "id">) }))
+      )
     );
-    const u2 = onSnapshot(doc(db, "app", "state"), (snap) => {
-      if (snap.exists()) setAppState(snap.data() as AppState);
-    });
-    const u3 = onSnapshot(
+    const u2 = onSnapshot(
       query(collection(db, "chat"), orderBy("createdAt", "desc"), limit(5)),
       (snap) =>
         setLastMsgs(
@@ -60,7 +47,6 @@ export default function TelaoPage() {
     return () => {
       u1();
       u2();
-      u3();
     };
   }, []);
 
@@ -74,55 +60,22 @@ export default function TelaoPage() {
     return { top3: ranked.slice(0, 3), finishedCount: done.length };
   }, [sessions]);
 
-  // ===== ATO FINAL: martelo batido → revelação em tela cheia =====
-  if (appState.locked) {
-    return (
-      <main className="flex min-h-dvh flex-col items-center justify-center p-8 text-center">
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 1 }}
-          className="text-sm uppercase tracking-[0.5em] text-blueprint/70"
-        >
-          Decisão da sociedade
-        </motion.p>
-        <motion.h1
-          initial={{ opacity: 0, scale: 0.94 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 1.2, delay: 0.4, ease: "easeOut" }}
-          className="font-display mt-8 text-6xl font-bold uppercase tracking-wide text-ember md:text-8xl"
-          style={{ textShadow: "0 0 60px rgba(255,87,34,0.35)" }}
-        >
-          {appState.finalName}
-        </motion.h1>
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.6, duration: 0.8 }}
-          className="mt-8 text-lg text-muted"
-        >
-          Martelo batido por {appState.decidedBy}. Registrado.
-        </motion.p>
-      </main>
-    );
-  }
-
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-7xl flex-col px-8 py-10">
       <header className="text-center">
         <p className="text-sm uppercase tracking-[0.4em] text-blueprint/70">
-          Cerimônia de decisão · ao vivo
+          Votação da marca · ao vivo
         </p>
         <h1 className="font-display mt-2 text-4xl font-semibold md:text-5xl">
           Seletiva da Marca
         </h1>
       </header>
 
-      {/* ===== Progresso dos 3 sócios ===== */}
-      <section className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-3">
+      {/* ===== Progresso dos participantes ===== */}
+      <section className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         {sessions.length === 0 && (
           <p className="col-span-full text-center text-muted">
-            Aguardando os sócios entrarem…
+            Aguardando participantes entrarem…
           </p>
         )}
         {sessions.map((s) => {
@@ -132,7 +85,7 @@ export default function TelaoPage() {
           const champ = s.champion ? byId(s.champion) : null;
           return (
             <motion.div
-              key={s.name}
+              key={s.id}
               layout
               className={`corner-tick rounded-2xl border bg-panel/80 p-6 shadow-panel ${
                 finished ? "border-ember/50" : "border-line"
@@ -166,7 +119,7 @@ export default function TelaoPage() {
       {/* ===== Ranking cruzado ===== */}
       <section className="mt-14 flex-1">
         <h2 className="text-center text-sm uppercase tracking-[0.3em] text-muted">
-          Ranking cruzado · {finishedCount} de 3 concluídos
+          Ranking cruzado · {finishedCount} de {sessions.length} concluídos
         </h2>
         <div className="mx-auto mt-6 max-w-3xl space-y-4">
           <AnimatePresence>

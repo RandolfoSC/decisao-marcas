@@ -2,11 +2,11 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // App privado de 3 sócios, sem autenticação formal (login por nome).
+    // App de votação aberta, sem autenticação formal (login só com um nome).
     // As regras abaixo limitam a superfície: só as coleções esperadas,
-    // só os campos esperados, e nada de deletes.
+    // só os campos esperados, e nada de deletes fora do reset administrativo.
 
-    match /sessions/{userName} {
+    match /sessions/{sessionId} {
       allow read: if true;
       allow create, update: if request.resource.data.keys().hasOnly(
         ['name','attempts','createdAt','finishedAt','champion','resultOrder','duelsDone','totalDuels']
@@ -34,15 +34,6 @@ service cloud.firestore {
       // updates apenas em reações
       allow update: if request.resource.data.diff(resource.data)
                         .affectedKeys().hasOnly(['reactions']);
-      // delete liberado para o reset administrativo (/admin)
-      allow delete: if true;
-    }
-
-    match /app/state {
-      allow read: if true;
-      // O martelo só pode ser batido uma vez (não sobrescreve decisão travada)
-      allow create: if true;
-      allow update: if resource.data.locked != true;
       // delete liberado para o reset administrativo (/admin)
       allow delete: if true;
     }

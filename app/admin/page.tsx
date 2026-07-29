@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { collection, deleteDoc, doc, getDocs } from "firebase/firestore";
+import { collection, deleteDoc, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { SESSION_STORAGE_KEY, USER_STORAGE_KEY } from "@/lib/useSession";
+import { TOURNAMENT_STORAGE_KEY } from "@/lib/names";
 
 const CONFIRM_WORD = "RESETAR";
 
@@ -26,11 +28,10 @@ export default function AdminPage() {
       await wipeCollection("sessions");
       await wipeCollection("proposals");
       await wipeCollection("chat");
-      await deleteDoc(doc(db, "app", "state")).catch(() => {});
-      setLog((l) => [...l, "app/state (martelo): apagado"]);
       // Limpa também os dados locais deste navegador
-      localStorage.removeItem("dm_user");
-      localStorage.removeItem("dm_tournament_v3_finalists");
+      localStorage.removeItem(USER_STORAGE_KEY);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem(TOURNAMENT_STORAGE_KEY);
       setLog((l) => [...l, "localStorage deste navegador: limpo"]);
       setStatus("done");
     } catch (err) {
@@ -48,8 +49,8 @@ export default function AdminPage() {
       <h1 className="font-display mt-2 text-2xl font-semibold">Reset total do sistema</h1>
       <p className="mt-3 text-sm leading-relaxed text-muted">
         Apaga <span className="text-white">todos</span> os dados do Firestore: sessões dos
-        sócios, propostas, chat e o Martelo Batido. Use para zerar testes antes da
-        cerimônia. <span className="text-ember">Não há desfazer.</span>
+        participantes, propostas e chat. Use para zerar testes a qualquer momento.{" "}
+        <span className="text-ember">Não há desfazer.</span>
       </p>
 
       <label className="mt-6 block text-xs uppercase tracking-wider text-muted">
@@ -80,8 +81,7 @@ export default function AdminPage() {
 
       {status === "done" && (
         <p className="mt-4 text-sm text-blueprint">
-          Sistema zerado. Cada sócio que já testou deve limpar os dados do navegador ou
-          simplesmente fazer login e jogar de novo (o resultado novo sobrescreve).
+          Sistema zerado. Qualquer participante pode entrar de novo e jogar do zero.
         </p>
       )}
     </main>

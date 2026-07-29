@@ -25,7 +25,7 @@ const REACTIONS: { key: keyof Reactions; icon: string; label: string }[] = [
   { key: "shield", icon: "🛡️", label: "Segurança" },
 ];
 
-export function ChatPanel({ userName }: { userName: string }) {
+export function ChatPanel({ userName, sessionId }: { userName: string; sessionId: string }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -57,11 +57,12 @@ export function ChatPanel({ userName }: { userName: string }) {
     });
   }
 
-  // Toggle de reação: 1 write via arrayUnion/arrayRemove, sem read prévio
+  // Toggle de reação: 1 write via arrayUnion/arrayRemove, sem read prévio.
+  // Usa sessionId (não o nome digitado) pra não colidir entre pessoas com o mesmo nome.
   async function react(msg: Msg, key: keyof Reactions) {
-    const has = msg.reactions?.[key]?.includes(userName);
+    const has = msg.reactions?.[key]?.includes(sessionId);
     await updateDoc(doc(db, "chat", msg.id), {
-      [`reactions.${key}`]: has ? arrayRemove(userName) : arrayUnion(userName),
+      [`reactions.${key}`]: has ? arrayRemove(sessionId) : arrayUnion(sessionId),
     });
   }
 
@@ -86,7 +87,7 @@ export function ChatPanel({ userName }: { userName: string }) {
             <div className="mt-2 flex gap-2">
               {REACTIONS.map((r) => {
                 const count = m.reactions?.[r.key]?.length ?? 0;
-                const mine = m.reactions?.[r.key]?.includes(userName);
+                const mine = m.reactions?.[r.key]?.includes(sessionId);
                 return (
                   <button
                     key={r.key}

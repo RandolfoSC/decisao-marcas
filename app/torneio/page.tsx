@@ -127,7 +127,7 @@ export default function TorneioPage() {
             onClick={handleSwitchUser}
             className="ml-3 rounded border border-line px-2 py-1 text-xs text-muted transition hover:border-blueprint/50 hover:text-white"
           >
-            Trocar de sócio
+            Trocar de pessoa
           </button>
         </div>
       </header>
@@ -190,7 +190,7 @@ export default function TorneioPage() {
           onClick={handleShare}
           className="rounded-lg border border-line px-4 py-2 text-sm text-muted transition hover:border-blueprint/50 hover:text-white"
         >
-          Compartilhar com sócios/esposa
+          Compartilhar com mais gente
         </button>
         <button
           onClick={handleReset}

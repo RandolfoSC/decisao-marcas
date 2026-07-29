@@ -3,16 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  onSnapshot,
-  serverTimestamp,
-  setDoc,
-} from "firebase/firestore";
+import { addDoc, collection, deleteDoc, getDocs, onSnapshot, serverTimestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { TOURNAMENT_STORAGE_KEY, byId } from "@/lib/names";
 import { useSession } from "@/lib/useSession";
@@ -32,33 +23,20 @@ type Proposal = {
   author: string;
 };
 
-type AppState = {
-  locked: boolean;
-  finalName: string | null;
-  decidedBy: string | null;
-};
-
 export default function DashboardPage() {
-  const { name, ready, restartTournament, logout } = useSession();
+  const { name, sessionId, ready, restartTournament, logout } = useSession();
   const router = useRouter();
   const [resetting, setResetting] = useState(false);
 
   const [sessions, setSessions] = useState<SessionDoc[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
-  const [appState, setAppState] = useState<AppState>({
-    locked: false,
-    finalName: null,
-    decidedBy: null,
-  });
   const [editing, setEditing] = useState<{ base: string; value: string } | null>(null);
-  const [hammerOpen, setHammerOpen] = useState(false);
-  const [hammerChoice, setHammerChoice] = useState("");
 
   useEffect(() => {
     if (ready && !name) router.replace("/");
   }, [ready, name, router]);
 
-  // ===== 3 listeners enxutos (o 4º, do chat, vive no ChatPanel) =====
+  // ===== 2 listeners enxutos (o 3º, do chat, vive no ChatPanel) =====
   useEffect(() => {
     const unsubSessions = onSnapshot(collection(db, "sessions"), (snap) => {
       setSessions(snap.docs.map((d) => d.data() as SessionDoc));
@@ -70,13 +48,9 @@ export default function DashboardPage() {
           .reverse()
       );
     });
-    const unsubState = onSnapshot(doc(db, "app", "state"), (snap) => {
-      if (snap.exists()) setAppState(snap.data() as AppState);
-    });
     return () => {
       unsubSessions();
       unsubProposals();
-      unsubState();
     };
   }, []);
 
@@ -112,7 +86,7 @@ export default function DashboardPage() {
   }
 
   async function handleRestart() {
-    if (!confirm("Isso vai apagar SEU resultado no torneio e te levar para refazer os duelos. Os outros sócios não são afetados. Continuar?")) {
+    if (!confirm("Isso vai apagar SEU resultado no torneio e te levar para refazer os duelos. Os demais participantes não são afetados. Continuar?")) {
       return;
     }
     localStorage.removeItem(TOURNAMENT_STORAGE_KEY);
@@ -123,7 +97,7 @@ export default function DashboardPage() {
   async function handleRestartAll() {
     if (
       !confirm(
-        "Isso vai apagar o torneio dos 3 sócios, as propostas e o chat, para todo mundo recomeçar do zero. Continuar?"
+        "Isso vai apagar o torneio de todos os participantes, as propostas e o chat, para todo mundo recomeçar do zero. Continuar?"
       )
     ) {
       return;
@@ -136,7 +110,6 @@ export default function DashboardPage() {
       await Promise.all(proposalsSnap.docs.map((d) => deleteDoc(d.ref)));
       const chatSnap = await getDocs(collection(db, "chat"));
       await Promise.all(chatSnap.docs.map((d) => deleteDoc(d.ref)));
-      await deleteDoc(doc(db, "app", "state")).catch(() => {});
       localStorage.removeItem(TOURNAMENT_STORAGE_KEY);
       logout();
       router.push("/");
@@ -150,49 +123,6 @@ export default function DashboardPage() {
     router.push("/");
   }
 
-  async function hammerDown() {
-    if (!name || !hammerChoice.trim()) return;
-    await setDoc(doc(db, "app", "state"), {
-      locked: true,
-      finalName: hammerChoice.trim(),
-      decidedBy: name,
-      decidedAt: serverTimestamp(),
-    });
-    setHammerOpen(false);
-  }
-
-  // ===== App travado: decreto final =====
-  if (appState.locked) {
-    return (
-      <main className="flex min-h-dvh flex-col items-center justify-center p-6 text-center">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.97 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.6, ease: "easeOut" }}
-          className="corner-tick max-w-lg rounded-2xl border border-ember/40 bg-panel/90 p-10 shadow-glowEmber"
-        >
-          <p className="text-xs uppercase tracking-[0.3em] text-blueprint/70">
-            Decisão registrada
-          </p>
-          <h1 className="font-display mt-4 text-4xl font-bold uppercase tracking-wide text-ember">
-            {appState.finalName}
-          </h1>
-          <p className="mt-4 text-sm text-muted">
-            Martelo batido por <span className="text-white">{appState.decidedBy}</span>. A
-            seletiva está encerrada.
-          </p>
-          <button
-            onClick={handleRestartAll}
-            disabled={resetting}
-            className="mt-6 rounded-lg border border-ember/50 px-4 py-2 text-xs text-ember transition hover:bg-ember/10 disabled:opacity-40"
-          >
-            {resetting ? "Reiniciando…" : "Reiniciar toda a votação"}
-          </button>
-        </motion.div>
-      </main>
-    );
-  }
-
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-6xl grid-cols-1 gap-6 px-4 py-6 md:py-10 lg:grid-cols-[1fr_360px]">
       {/* ===== Coluna principal ===== */}
@@ -203,19 +133,19 @@ export default function DashboardPage() {
               Fase 2 · Sala de Guerra
             </p>
             <h1 className="font-display text-2xl font-semibold md:text-3xl">
-              Ranking dos Sócios
+              Ranking Geral
             </h1>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
             <span className="rounded-full border border-line px-3 py-1 text-xs text-muted">
-              {finished} de 3 torneios concluídos
+              {finished} de {sessions.length} torneios concluídos
             </span>
             <span className="text-sm text-muted">{name}</span>
             <button
               onClick={handleSwitchUser}
               className="rounded-lg border border-line px-3 py-2 text-xs text-muted transition hover:border-blueprint/50 hover:text-white"
             >
-              Trocar de sócio
+              Trocar de pessoa
             </button>
             <button
               onClick={handleRestart}
@@ -270,7 +200,7 @@ export default function DashboardPage() {
           <ul className="mt-2 space-y-2">
             {top3.length === 0 && (
               <li className="rounded-xl border border-line bg-panel/60 px-4 py-6 text-sm text-muted">
-                Aguardando o primeiro sócio concluir o torneio para cruzar os resultados.
+                Aguardando o primeiro torneio ser concluído para cruzar os resultados.
               </li>
             )}
             {top3.map((id, i) => {
@@ -334,18 +264,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ===== Painel lateral: Chat / Log de decisões ===== */}
-      <ChatPanel userName={name ?? ""} />
-
-      {/* ===== Botão fixo: Martelo Batido ===== */}
-      <button
-        onClick={() => {
-          setHammerChoice(top3[0] ? byId(top3[0])?.name ?? "" : "");
-          setHammerOpen(true);
-        }}
-        className="fixed bottom-5 right-5 z-40 rounded-full bg-ember px-6 py-4 font-display text-sm font-bold uppercase tracking-wider text-white shadow-glowEmber transition hover:brightness-110"
-      >
-        Martelo batido
-      </button>
+      <ChatPanel userName={name ?? ""} sessionId={sessionId ?? ""} />
 
       {/* ===== Modal: Proposta de edição ===== */}
       <AnimatePresence>
@@ -367,31 +286,6 @@ export default function DashboardPage() {
               className="mt-4 w-full rounded-lg bg-blueprint/90 px-4 py-3 font-display font-semibold text-ink transition hover:brightness-110"
             >
               Submeter proposta
-            </button>
-          </Modal>
-        )}
-      </AnimatePresence>
-
-      {/* ===== Modal: Martelo Batido ===== */}
-      <AnimatePresence>
-        {hammerOpen && (
-          <Modal onClose={() => setHammerOpen(false)} title="Bater o martelo">
-            <p className="text-sm leading-relaxed text-muted">
-              Esta ação <span className="text-white">trava o aplicativo para os 3 sócios</span> e
-            decreta o nome vencedor. Não há desfazer.
-            </p>
-            <input
-              value={hammerChoice}
-              onChange={(e) => setHammerChoice(e.target.value)}
-              className="mt-4 w-full rounded-lg border border-line bg-ink px-4 py-3 outline-none focus:border-ember"
-              placeholder="Nome final exato"
-            />
-            <button
-              onClick={hammerDown}
-              disabled={!hammerChoice.trim()}
-              className="mt-4 w-full rounded-lg bg-ember px-4 py-3 font-display font-semibold text-white transition hover:brightness-110 disabled:opacity-40"
-            >
-              Confirmar decreto
             </button>
           </Modal>
         )}

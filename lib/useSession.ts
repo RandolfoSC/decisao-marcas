@@ -1,95 +1,120 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { doc, getDoc, increment, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { doc, increment, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import { TOURNAMENT_STORAGE_KEY } from "./names";
 
-const KEY = "dm_user";
+export const USER_STORAGE_KEY = "dm_user";
+export const SESSION_STORAGE_KEY = "dm_session_id";
+
+function newSessionId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `sid-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+}
 
 export function useSession() {
   const [name, setName] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setName(localStorage.getItem(KEY));
+    const storedName = localStorage.getItem(USER_STORAGE_KEY);
+    const storedSid = localStorage.getItem(SESSION_STORAGE_KEY);
+    // Um sem o outro é um schema antigo/incompleto: limpa os dois e força relogin.
+    if (storedName && storedSid) {
+      setName(storedName);
+      setSessionId(storedSid);
+    } else {
+      localStorage.removeItem(USER_STORAGE_KEY);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
     setReady(true);
   }, []);
 
-  /** Login sem atrito: 1 read (existe?) + 1 write no máximo. */
+  /**
+   * Login sem atrito: sessionId é sempre novo (nunca reaproveitado entre
+   * pessoas diferentes no mesmo navegador), então é 1 write direto, sem
+   * read prévio.
+   */
   const login = useCallback(async (rawName: string) => {
     const clean = rawName.trim().replace(/\s+/g, " ");
     if (!clean) return false;
-    localStorage.setItem(KEY, clean);
+    const sid = newSessionId();
+    localStorage.setItem(USER_STORAGE_KEY, clean);
+    localStorage.setItem(SESSION_STORAGE_KEY, sid);
     setName(clean);
-    const ref = doc(db, "sessions", clean);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        name: clean,
-        attempts: 0,
-        createdAt: serverTimestamp(),
-        finishedAt: null,
-        champion: null,
-        resultOrder: [],
-      });
-    }
+    setSessionId(sid);
+    await setDoc(doc(db, "sessions", sid), {
+      name: clean,
+      attempts: 0,
+      createdAt: serverTimestamp(),
+      finishedAt: null,
+      champion: null,
+      resultOrder: [],
+    });
     return true;
   }, []);
 
   /** Reset do torneio: incrementa "tentativas" sem punição visual. 1 write. */
   const registerReset = useCallback(async () => {
-    if (!name) return;
-    await updateDoc(doc(db, "sessions", name), { attempts: increment(1) });
-  }, [name]);
+    if (!sessionId) return;
+    await setDoc(doc(db, "sessions", sessionId), { attempts: increment(1) }, { merge: true });
+  }, [sessionId]);
 
   /**
    * Progresso ao vivo para o Telão da cerimônia.
-   * Com 8 finalistas são no máx. 7 writes por sócio — custo desprezível.
+   * Com 8 finalistas são no máx. 7 writes por pessoa — custo desprezível.
    * Fire-and-forget: nunca bloqueia a UI do duelo.
    */
   const saveProgress = useCallback(
     (duelsDone: number, totalDuels: number) => {
-      if (!name) return;
-      updateDoc(doc(db, "sessions", name), { duelsDone, totalDuels }).catch(() => {});
+      if (!sessionId) return;
+      setDoc(doc(db, "sessions", sessionId), { duelsDone, totalDuels }, { merge: true }).catch(
+        () => {}
+      );
     },
-    [name]
+    [sessionId]
   );
 
   /** Grava o resultado agregado do torneio inteiro. 1 write. */
   const saveResult = useCallback(
     async (championId: string, resultOrder: string[]) => {
-      if (!name) return;
-      await updateDoc(doc(db, "sessions", name), {
-        champion: championId,
-        resultOrder,
-        finishedAt: serverTimestamp(),
-      });
+      if (!sessionId) return;
+      await setDoc(
+        doc(db, "sessions", sessionId),
+        { champion: championId, resultOrder, finishedAt: serverTimestamp() },
+        { merge: true }
+      );
     },
-    [name]
+    [sessionId]
   );
 
-  /** Sócio recomeça só o próprio torneio, sem afetar os outros 2. 1 write. */
+  /** A pessoa recomeça só o próprio torneio, sem afetar os demais participantes. 1 write. */
   const restartTournament = useCallback(async () => {
-    if (!name) return;
-    await updateDoc(doc(db, "sessions", name), {
-      champion: null,
-      resultOrder: [],
-      duelsDone: 0,
-      finishedAt: null,
-      attempts: increment(1),
-    });
-  }, [name]);
+    if (!sessionId) return;
+    await setDoc(
+      doc(db, "sessions", sessionId),
+      { champion: null, resultOrder: [], duelsDone: 0, finishedAt: null, attempts: increment(1) },
+      { merge: true }
+    );
+  }, [sessionId]);
 
-  /** Troca de sócio no mesmo dispositivo: sai da sessão local sem apagar nada no Firestore. */
+  /** Troca de pessoa no mesmo dispositivo: sai da sessão local sem apagar nada no Firestore. */
   const logout = useCallback(() => {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(USER_STORAGE_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem(TOURNAMENT_STORAGE_KEY);
     setName(null);
+    setSessionId(null);
   }, []);
 
   return {
     name,
+    sessionId,
     ready,
     login,
     registerReset,

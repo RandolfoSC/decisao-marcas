@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
+import { FINALISTS } from "@/lib/names";
 import { useSession } from "@/lib/useSession";
 
 export default function LoginPage() {
@@ -40,8 +41,8 @@ export default function LoginPage() {
           Decisão de Marcas
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Torneio individual entre os 38 nomes finalistas. Seu resultado alimenta a
-          Sala de Guerra dos sócios.
+          Torneio individual entre os {FINALISTS.length} nomes finalistas. Seu resultado
+          entra no ranking geral em tempo real.
         </p>
 
         <form onSubmit={onSubmit} className="mt-8">
