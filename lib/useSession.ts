@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { doc, increment, serverTimestamp, setDoc } from "firebase/firestore";
+import { collection, doc, getDocs, increment, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "./firebase";
 import { TOURNAMENT_STORAGE_KEY } from "./names";
 
@@ -33,6 +33,27 @@ export function useSession() {
       localStorage.removeItem(SESSION_STORAGE_KEY);
     }
     setReady(true);
+  }, []);
+
+  /**
+   * Checa se já existe alguma sessão com esse nome exato — usado na tela de
+   * login para perguntar "é você continuando, ou é outra pessoa?" antes de
+   * criar uma sessão nova (evita duplicar quem já votou e volta a entrar).
+   */
+  const findExistingSessions = useCallback(async (rawName: string) => {
+    const clean = rawName.trim().replace(/\s+/g, " ");
+    if (!clean) return [];
+    const snap = await getDocs(query(collection(db, "sessions"), where("name", "==", clean)));
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as { attempts?: number }) }));
+  }, []);
+
+  /** Retoma uma sessão já existente (mesma pessoa voltando), sem criar doc novo. */
+  const resumeSession = useCallback((sid: string, rawName: string) => {
+    const clean = rawName.trim().replace(/\s+/g, " ");
+    localStorage.setItem(USER_STORAGE_KEY, clean);
+    localStorage.setItem(SESSION_STORAGE_KEY, sid);
+    setName(clean);
+    setSessionId(sid);
   }, []);
 
   /**
@@ -117,6 +138,8 @@ export function useSession() {
     sessionId,
     ready,
     login,
+    findExistingSessions,
+    resumeSession,
     registerReset,
     saveResult,
     saveProgress,

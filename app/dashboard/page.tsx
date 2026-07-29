@@ -3,17 +3,39 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { addDoc, collection, deleteDoc, getDocs, onSnapshot, serverTimestamp } from "firebase/firestore";
+import {
+  Timestamp,
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  where,
+} from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { TOURNAMENT_STORAGE_KEY, byId } from "@/lib/names";
 import { useSession } from "@/lib/useSession";
 import { ChatPanel } from "@/components/ChatPanel";
 
+const SEARCH_LINKS = [
+  { label: "INPI", url: "https://busca.inpi.gov.br/pePI/jsp/marcas/Pesquisa_classe_basica.jsp" },
+  { label: "Jucetins", url: "https://jucetins.to.gov.br/" },
+  { label: "Receita Federal", url: "https://solucoes.receita.fazenda.gov.br/Servicos/cnpjreva/cnpjreva_solicitacao.asp" },
+  { label: "Registro.br", url: "https://registro.br/" },
+  { label: "Redes Sociais", url: "https://namechk.com/" },
+  { label: "Domínios Internacionais", url: "https://www.godaddy.com/pt-br" },
+];
+
 type SessionDoc = {
+  id: string;
   name: string;
   champion: string | null;
   resultOrder: string[];
   attempts?: number;
+  finishedAt?: Timestamp | null;
 };
 
 type Proposal = {
@@ -31,6 +53,9 @@ export default function DashboardPage() {
   const [sessions, setSessions] = useState<SessionDoc[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [editing, setEditing] = useState<{ base: string; value: string } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<"restart" | "restartAll" | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (ready && !name) router.replace("/");
@@ -39,7 +64,9 @@ export default function DashboardPage() {
   // ===== 2 listeners enxutos (o 3º, do chat, vive no ChatPanel) =====
   useEffect(() => {
     const unsubSessions = onSnapshot(collection(db, "sessions"), (snap) => {
-      setSessions(snap.docs.map((d) => d.data() as SessionDoc));
+      setSessions(
+        snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SessionDoc, "id">) }))
+      );
     });
     const unsubProposals = onSnapshot(collection(db, "proposals"), (snap) => {
       setProposals(
@@ -58,19 +85,42 @@ export default function DashboardPage() {
   const { top3, relegation, finished } = useMemo(() => {
     const done = sessions.filter((s) => s.resultOrder?.length > 0);
     const score = new Map<string, number>();
+    const firstPlaceVotes = new Map<string, number>();
     for (const s of done) {
       s.resultOrder.forEach((id, idx) => {
         // posição na ordem = pontos (campeão = índice máximo)
         score.set(id, (score.get(id) ?? 0) + idx);
+        if (idx === s.resultOrder.length - 1) {
+          firstPlaceVotes.set(id, (firstPlaceVotes.get(id) ?? 0) + 1);
+        }
       });
     }
-    const rankedIds = [...score.entries()].sort((x, y) => y[1] - x[1]).map(([id]) => id);
+    const ranked = [...score.entries()]
+      .sort((x, y) => y[1] - x[1])
+      .map(([id, points]) => ({ id, points, firstPlace: firstPlaceVotes.get(id) ?? 0 }));
     return {
-      top3: rankedIds.slice(0, 3),
-      relegation: rankedIds.slice(-3).reverse(),
+      top3: ranked.slice(0, 3),
+      relegation: ranked.slice(-3).reverse(),
       finished: done.length,
     };
   }, [sessions]);
+
+  // ===== Voto de cada pessoa: favorito e mais rejeitado individualmente =====
+  // Ordenado por quem terminou mais recentemente primeiro (feed ao vivo).
+  const byPerson = useMemo(
+    () =>
+      sessions
+        .filter((s) => s.resultOrder?.length > 0)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          favorite: byId(s.resultOrder[s.resultOrder.length - 1])?.name,
+          rejected: byId(s.resultOrder[0])?.name,
+          finishedAtMs: s.finishedAt?.toMillis() ?? 0,
+        }))
+        .sort((a, b) => b.finishedAtMs - a.finishedAtMs),
+    [sessions]
+  );
 
   async function submitProposal() {
     if (!editing || !name) return;
@@ -86,22 +136,14 @@ export default function DashboardPage() {
   }
 
   async function handleRestart() {
-    if (!confirm("Isso vai apagar SEU resultado no torneio e te levar para refazer os duelos. Os demais participantes não são afetados. Continuar?")) {
-      return;
-    }
+    setConfirmModal(null);
     localStorage.removeItem(TOURNAMENT_STORAGE_KEY);
     await restartTournament();
     router.push("/torneio");
   }
 
   async function handleRestartAll() {
-    if (
-      !confirm(
-        "Isso vai apagar o torneio de todos os participantes, as propostas e o chat, para todo mundo recomeçar do zero. Continuar?"
-      )
-    ) {
-      return;
-    }
+    setConfirmModal(null);
     setResetting(true);
     try {
       const sessionsSnap = await getDocs(collection(db, "sessions"));
@@ -121,6 +163,28 @@ export default function DashboardPage() {
   function handleSwitchUser() {
     logout();
     router.push("/");
+  }
+
+  async function copyName(id: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1500);
+    } catch {
+      /* clipboard indisponível — silêncio */
+    }
+  }
+
+  async function handleDeleteVote() {
+    if (!deleteTarget) return;
+    await deleteDoc(doc(db, "sessions", deleteTarget.id));
+    // Apaga também os comentários dessa pessoa no chat — "apagar" precisa
+    // remover todo rastro dela, não só o voto.
+    const chatSnap = await getDocs(
+      query(collection(db, "chat"), where("author", "==", deleteTarget.name))
+    );
+    await Promise.all(chatSnap.docs.map((d) => deleteDoc(d.ref)));
+    setDeleteTarget(null);
   }
 
   return (
@@ -148,13 +212,13 @@ export default function DashboardPage() {
               Trocar de pessoa
             </button>
             <button
-              onClick={handleRestart}
+              onClick={() => setConfirmModal("restart")}
               className="rounded-lg border border-line px-3 py-2 text-xs text-muted transition hover:border-ember/60 hover:text-white"
             >
               Refazer meu torneio
             </button>
             <button
-              onClick={handleRestartAll}
+              onClick={() => setConfirmModal("restartAll")}
               disabled={resetting}
               className="rounded-lg border border-ember/50 px-3 py-2 text-xs text-ember transition hover:bg-ember/10 disabled:opacity-40"
             >
@@ -203,33 +267,70 @@ export default function DashboardPage() {
                 Aguardando o primeiro torneio ser concluído para cruzar os resultados.
               </li>
             )}
-            {top3.map((id, i) => {
+            {top3.map(({ id, points, firstPlace }, i) => {
               const n = byId(id);
               if (!n) return null;
               return (
                 <motion.li
                   key={id}
                   layout
-                  className="corner-tick flex items-center justify-between rounded-xl border border-line bg-panel/80 px-4 py-4 transition hover:border-ember/50"
+                  className="corner-tick flex flex-col rounded-xl border border-line bg-panel/80 px-4 py-4 transition hover:border-ember/50"
                 >
-                  <div className="flex items-center gap-4">
-                    <span className="font-display w-8 text-2xl font-bold text-ember">
-                      {String(i + 1).padStart(2, "0")}
-                    </span>
-                    <div>
-                      <p className="font-display font-semibold uppercase tracking-wide">
-                        {n.name}
-                      </p>
-                      <p className="text-xs text-muted">{n.tags.join(" · ")}</p>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-4">
+                      <span className="font-display w-8 text-2xl font-bold text-ember">
+                        {String(i + 1).padStart(2, "0")}
+                      </span>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="font-display font-semibold uppercase tracking-wide">
+                            {n.name}
+                          </p>
+                          <button
+                            type="button"
+                            title="clique aqui, copie e escolha onde vc quer pesquisar"
+                            aria-label={`Copiar "${n.name}"`}
+                            onClick={() => copyName(id, n.name)}
+                            className="text-sm text-muted transition hover:text-white"
+                          >
+                            {copiedId === id ? "✅" : "📋"}
+                          </button>
+                        </div>
+                        <p className="text-xs text-muted">{n.tags.join(" · ")}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <p className="font-display text-lg font-bold text-ember">
+                          {points} {points === 1 ? "ponto" : "pontos"}
+                        </p>
+                        <p className="text-[11px] text-muted">
+                          {firstPlace} {firstPlace === 1 ? "voto" : "votos"} em 1º lugar
+                        </p>
+                      </div>
+                      <button
+                        aria-label={`Propor alteração para ${n.name}`}
+                        onClick={() => setEditing({ base: n.name, value: n.name })}
+                        className="rounded-lg border border-line px-3 py-2 text-sm text-muted transition hover:border-blueprint/60 hover:text-white"
+                      >
+                        ✏️
+                      </button>
                     </div>
                   </div>
-                  <button
-                    aria-label={`Propor alteração para ${n.name}`}
-                    onClick={() => setEditing({ base: n.name, value: n.name })}
-                    className="rounded-lg border border-line px-3 py-2 text-sm text-muted transition hover:border-blueprint/60 hover:text-white"
-                  >
-                    ✏️
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line/40 pt-3">
+                    <span className="text-xs text-muted">🔍</span>
+                    {SEARCH_LINKS.map((link) => (
+                      <a
+                        key={link.label}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-md border border-line px-2 py-1 text-[11px] text-muted transition hover:border-blueprint/50 hover:text-white"
+                      >
+                        {link.label}
+                      </a>
+                    ))}
+                  </div>
                 </motion.li>
               );
             })}
@@ -243,7 +344,7 @@ export default function DashboardPage() {
               Zona de rebaixamento · Primeiros eliminados
             </h2>
             <ul className="mt-2 space-y-2 opacity-70">
-              {relegation.map((id) => {
+              {relegation.map(({ id, points }) => {
                 const n = byId(id);
                 if (!n) return null;
                 return (
@@ -253,11 +354,44 @@ export default function DashboardPage() {
                   >
                     <p className="text-sm line-through decoration-line">{n.name}</p>
                     <span className="text-[11px] uppercase tracking-wider text-muted">
-                      eliminado cedo
+                      {points} {points === 1 ? "ponto" : "pontos"}
                     </span>
                   </li>
                 );
               })}
+            </ul>
+          </section>
+        )}
+
+        {/* Voto de cada pessoa */}
+        {byPerson.length > 0 && (
+          <section className="mt-8">
+            <h2 className="text-xs uppercase tracking-[0.2em] text-muted">
+              Voto de cada pessoa
+            </h2>
+            <ul className="mt-2 space-y-2">
+              {byPerson.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-line/60 bg-panel/40 px-4 py-3 text-sm"
+                >
+                  <div>
+                    <span className="font-semibold text-white">{p.name}</span>
+                    <span className="text-muted">
+                      {" "}
+                      — preferiu <span className="text-ember">{p.favorite}</span> · rejeitou mais{" "}
+                      <span className="text-muted">{p.rejected}</span>
+                    </span>
+                  </div>
+                  <button
+                    aria-label={`Apagar voto de ${p.name}`}
+                    onClick={() => setDeleteTarget({ id: p.id, name: p.name })}
+                    className="shrink-0 rounded-lg border border-line px-2 py-1 text-sm text-muted transition hover:border-ember/60 hover:text-white"
+                  >
+                    🗑️
+                  </button>
+                </li>
+              ))}
             </ul>
           </section>
         )}
@@ -287,6 +421,63 @@ export default function DashboardPage() {
             >
               Submeter proposta
             </button>
+          </Modal>
+        )}
+      </AnimatePresence>
+
+      {/* ===== Modal: Confirmação de reset ===== */}
+      <AnimatePresence>
+        {confirmModal && (
+          <Modal
+            onClose={() => setConfirmModal(null)}
+            title={confirmModal === "restart" ? "Refazer meu torneio" : "Reiniciar toda a votação"}
+          >
+            <p className="text-sm leading-relaxed text-muted">
+              {confirmModal === "restart"
+                ? "Você vai refazer seus próprios duelos do zero. As respostas dos demais participantes continuam exatamente como estão."
+                : "Todo mundo recomeça do zero: os torneios, as propostas e o chat serão apagados para todos os participantes."}
+            </p>
+            <div className="mt-4 flex gap-3">
+              <button
+                onClick={() => setConfirmModal(null)}
+                className="flex-1 rounded-lg border border-line px-4 py-3 text-sm text-muted transition hover:border-blueprint/50 hover:text-white"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={confirmModal === "restart" ? handleRestart : handleRestartAll}
+                className="flex-1 rounded-lg bg-ember px-4 py-3 font-display font-semibold text-white transition hover:brightness-110"
+              >
+                {confirmModal === "restart" ? "Refazer" : "Reiniciar"}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
+
+      {/* ===== Modal: Apagar voto de uma pessoa ===== */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <Modal onClose={() => setDeleteTarget(null)} title="Apagar voto">
+            <p className="text-sm leading-relaxed text-muted">
+              O voto de <span className="text-white">{deleteTarget.name}</span> e os
+              comentários dela no chat vão ser apagados. A pessoa pode votar de novo a
+              qualquer momento.
+            </p>
+            <div className="mt-4 flex gap-3">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 rounded-lg border border-line px-4 py-3 text-sm text-muted transition hover:border-blueprint/50 hover:text-white"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleDeleteVote}
+                className="flex-1 rounded-lg bg-ember px-4 py-3 font-display font-semibold text-white transition hover:brightness-110"
+              >
+                Apagar
+              </button>
+            </div>
           </Modal>
         )}
       </AnimatePresence>

@@ -16,13 +16,12 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
-type Reactions = { approve: string[]; insight: string[]; shield: string[] };
+type Reactions = { approve: string[]; insight: string[] };
 type Msg = { id: string; author: string; text: string; reactions?: Reactions };
 
 const REACTIONS: { key: keyof Reactions; icon: string; label: string }[] = [
   { key: "approve", icon: "✔️", label: "Aprovação" },
   { key: "insight", icon: "💡", label: "Insight" },
-  { key: "shield", icon: "🛡️", label: "Segurança" },
 ];
 
 export function ChatPanel({ userName, sessionId }: { userName: string; sessionId: string }) {
@@ -53,7 +52,7 @@ export function ChatPanel({ userName, sessionId }: { userName: string; sessionId
       author: userName,
       text: clean,
       createdAt: serverTimestamp(),
-      reactions: { approve: [], insight: [], shield: [] },
+      reactions: { approve: [], insight: [] },
     });
   }
 
